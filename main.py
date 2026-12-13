@@ -3,7 +3,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from psycopg import sql
 
 from database import get_db_connection
-from models import MenuItem, StudentCreate, student, studentUpdate
+from models import StudentCreate, student, studentUpdate
 
 app = FastAPI()
 
@@ -21,39 +21,13 @@ def greet():
     return {"hello"}
 
 
-@app.get("/data", response_model=list[MenuItem])
-def data():
-    with get_db_connection() as connection:
-        return connection.execute(
-            """
-            SELECT id, name, category, price, description, available
-            FROM public.menu_items
-            ORDER BY id
-            """
-        ).fetchall()
-
-
-@app.get("/data/{dish}", response_model=list[MenuItem])
-def get_dish(dish: str):
-    with get_db_connection() as connection:
-        return connection.execute(
-            """
-            SELECT id, name, category, price, description, available
-            FROM public.menu_items
-            WHERE lower(category) = lower(%s)
-            ORDER BY id
-            """,
-            (dish,),
-        ).fetchall()
-
-
 @app.get("/students/{student_id}", response_model=student)
 def get_student(student_id: int):
     with get_db_connection() as connection:
         record = connection.execute(
             """
             SELECT id, name, age, email, course, marks
-            FROM public.students
+            FROM students
             WHERE id = %s
             """,
             (student_id,),
@@ -77,7 +51,7 @@ def filter_students(
         records = connection.execute(
             """
             SELECT id, name, age, email, course, marks
-            FROM public.students
+            FROM students
             WHERE (%(course)s::text IS NULL OR lower(course) = lower(%(course)s))
             ORDER BY id
             """,
@@ -98,7 +72,7 @@ def sort_students(sort_by: str = "age", order: str = "asc"):
     query = sql.SQL(
         """
         SELECT id, name, age, email, course, marks
-        FROM public.students
+        FROM students
         ORDER BY {} {}, id
         """
     ).format(sql.Identifier(sort_by), sql.SQL(direction))
@@ -112,7 +86,7 @@ def create_student(new_student: StudentCreate):
     with get_db_connection() as connection:
         return connection.execute(
             """
-            INSERT INTO public.students (name, age, email, course, marks)
+            INSERT INTO students (name, age, email, course, marks)
             VALUES (%(name)s, %(age)s, %(email)s, %(course)s, %(marks)s)
             RETURNING id, name, age, email, course, marks
             """,
@@ -131,7 +105,7 @@ def update_student(student_id: int, updated_student: studentUpdate):
             )
             query = sql.SQL(
                 """
-                UPDATE public.students
+                UPDATE students
                 SET {}
                 WHERE id = %(student_id)s
                 RETURNING id, name, age, email, course, marks
@@ -144,7 +118,7 @@ def update_student(student_id: int, updated_student: studentUpdate):
             record = connection.execute(
                 """
                 SELECT id, name, age, email, course, marks
-                FROM public.students
+                FROM students
                 WHERE id = %s
                 """,
                 (student_id,),
@@ -168,7 +142,7 @@ def delete_students(student_id: int | None = None, name: str | None = None):
         if student_id is not None:
             deleted_student = connection.execute(
                 """
-                DELETE FROM public.students
+                DELETE FROM students
                 WHERE id = %s
                 RETURNING id, name, age, email, course, marks
                 """,
@@ -177,10 +151,10 @@ def delete_students(student_id: int | None = None, name: str | None = None):
         else:
             deleted_student = connection.execute(
                 """
-                DELETE FROM public.students
+                DELETE FROM students
                 WHERE id = (
                     SELECT id
-                    FROM public.students
+                    FROM students
                     WHERE lower(name) = lower(%s)
                     ORDER BY id
                     LIMIT 1

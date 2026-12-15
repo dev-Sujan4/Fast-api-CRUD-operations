@@ -40,8 +40,7 @@ export function StudentForm({ record, courses, save, close, busy, error }) {
     const values = {};
     for (const field of fields) {
       const raw = inputs.get(field.name).trim();
-      const value = field.type === 'number' ? Number(raw) : raw;
-      if (!record || value !== record[field.name]) values[field.name] = value;
+      values[field.name] = field.type === 'number' ? Number(raw) : raw;
     }
     save(values);
   }

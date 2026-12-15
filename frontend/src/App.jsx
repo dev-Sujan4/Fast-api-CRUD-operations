@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ArrowRight, BarChart3, BookOpen, CheckCircle2, ChevronRight, CircleAlert, ExternalLink, GraduationCap, Plus, RefreshCw, UsersRound, X } from 'lucide-react';
 import { apiDocsUrl, studentApi } from './api.js';
 import StudentDirectory from './StudentDirectory.jsx';
@@ -40,33 +40,40 @@ function CourseDirectory({ courses, openCourse, loading, error }) {
 }
 
 export default function App() {
-  const [students, setStudents] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState('');
+  const [studentList, setStudentList] = useState(null);
+  const [refreshVersion, setRefreshVersion] = useState(0);
   const [view, setView] = useState('students');
-  const [filters, setFilters] = useState({ search: '', course: '', sort: 'name', page: 1 });
+  const [filters, setFilters] = useState({ search: '', course: '', sort: 'age:asc', page: 1 });
   const [dialog, setDialog] = useState(null);
   const [dialogError, setDialogError] = useState('');
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
 
-  const refresh = useCallback(async (signal) => {
-    setLoading(true);
-    setLoadError('');
-    try {
-      setStudents(await studentApi.list(signal));
-    } catch (error) {
-      if (error.name !== 'AbortError') setLoadError(error.message);
-    } finally {
-      if (!signal?.aborted) setLoading(false);
-    }
-  }, []);
+  const { sort } = filters;
+  const students = studentList?.students ?? [];
+  const loading = studentList?.sort !== sort || studentList?.refreshVersion !== refreshVersion;
+  const loadError = loading ? '' : studentList.error;
 
   useEffect(() => {
     const controller = new AbortController();
-    refresh(controller.signal);
+    const { signal } = controller;
+
+    async function loadStudents() {
+      try {
+        const records = await studentApi.list(sort, signal);
+        if (!signal.aborted) {
+          setStudentList({ sort, refreshVersion, students: records, error: '' });
+        }
+      } catch (error) {
+        if (!signal.aborted) {
+          setStudentList({ sort, refreshVersion, students: [], error: error.message });
+        }
+      }
+    }
+
+    loadStudents();
     return () => controller.abort();
-  }, [refresh]);
+  }, [sort, refreshVersion]);
 
   useEffect(() => {
     if (!notice) return;
@@ -88,6 +95,10 @@ export default function App() {
   const hasData = students.length > 0 || (!loading && !loadError);
   const showingStudents = view === 'students';
 
+  function refresh() {
+    setRefreshVersion((previous) => previous + 1);
+  }
+
   function showCourse(course) {
     setFilters((previous) => ({ ...previous, course, search: '', page: 1 }));
     setView('students');
@@ -101,22 +112,18 @@ export default function App() {
   async function saveStudent(values) {
     if (busy) return;
     const record = dialog.record;
-    if (record && !Object.keys(values).length) {
-      setDialog(null);
-      return;
-    }
 
     setBusy(true);
     setDialogError('');
     try {
-      const saved = record ? await studentApi.update(record.id, values) : await studentApi.create(values);
       if (record) {
-        setStudents((previous) => previous.map((student) => student.id === saved.id ? saved : student));
+        await studentApi.update(record.id, values);
       } else {
-        setStudents((previous) => [...previous, saved]);
-        setFilters({ search: '', course: '', sort: 'newest', page: 1 });
+        await studentApi.create(values);
+        setFilters((previous) => ({ ...previous, search: '', course: '', page: 1 }));
         setView('students');
       }
+      refresh();
       setDialog(null);
       setNotice(record ? 'Student updated' : 'Student added');
     } catch (error) {
@@ -132,7 +139,7 @@ export default function App() {
     setDialogError('');
     try {
       await studentApi.remove(dialog.record.id);
-      setStudents((previous) => previous.filter((student) => student.id !== dialog.record.id));
+      refresh();
       setDialog(null);
       setNotice('Student deleted');
     } catch (error) {

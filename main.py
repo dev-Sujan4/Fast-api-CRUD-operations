@@ -1,9 +1,9 @@
 ﻿from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
-from psycopg import sql
+from sqlalchemy import delete, func, select, update
 
-from database import get_db_connection
-from models import StudentCreate, student, studentUpdate
+from database import SessionLocal
+from models import Student, StudentCreate, student, studentUpdate
 
 app = FastAPI()
 
@@ -15,29 +15,19 @@ app.add_middleware(
     allow_origins=["*"],
 )
 
-
 @app.get("/")
 def greet():
-    return {"hello"}
+    return ["hello"]
 
 
 @app.get("/students/{student_id}", response_model=student)
 def get_student(student_id: int):
-    with get_db_connection() as connection:
-        record = connection.execute(
-            """
-            SELECT id, name, age, email, course, marks
-            FROM students
-            WHERE id = %s
-            """,
-            (student_id,),
-        ).fetchone()
+    session = SessionLocal()
+    with session:
+        record = session.get(Student, student_id)
 
     if record is None:
-        raise HTTPException(
-            status_code=404,
-            detail=f"student with Id {student_id} is not available",
-        )
+        raise HTTPException(status_code=404, detail="Student not found")
     return record
 
 
@@ -47,82 +37,56 @@ def filter_students(
         None, description="show only students in this course", examples=["python"]
     ),
 ):
-    with get_db_connection() as connection:
-        records = connection.execute(
-            """
-            SELECT id, name, age, email, course, marks
-            FROM students
-            WHERE (%(course)s::text IS NULL OR lower(course) = lower(%(course)s))
-            ORDER BY id
-            """,
-            {"course": course},
-        ).fetchall()
-    return {record["id"]: record for record in records}
+    statement = select(Student).order_by(Student.id)
+    if course is not None:
+        statement = statement.where(func.lower(Student.course) == func.lower(course))
+
+    session = SessionLocal()
+    with session:
+        records = session.scalars(statement).all()
+    return {record.id: record for record in records}
 
 
-@app.get("/student/sort", response_model=dict[int, student])
+@app.get("/student/sort", response_model=list[student])
 def sort_students(sort_by: str = "age", order: str = "asc"):
-    if sort_by not in ("age", "marks"):
+    sort_column = {"age": Student.age, "marks": Student.marks}.get(sort_by)
+    if sort_column is None:
         raise HTTPException(status_code=400, detail="Sort by age or marks only")
 
     direction = order.upper()
     if direction not in ("ASC", "DESC"):
         raise HTTPException(status_code=400, detail="order must be asc or desc")
 
-    query = sql.SQL(
-        """
-        SELECT id, name, age, email, course, marks
-        FROM students
-        ORDER BY {} {}, id
-        """
-    ).format(sql.Identifier(sort_by), sql.SQL(direction))
-    with get_db_connection() as connection:
-        records = connection.execute(query).fetchall()
-    return {record["id"]: record for record in records}
+    order_column = sort_column.desc() if direction == "DESC" else sort_column.asc()
+    statement = select(Student).order_by(order_column, Student.id)
+
+    session = SessionLocal()
+    with session:
+        return session.scalars(statement).all()
 
 
 @app.post("/students", response_model=student)
 def create_student(new_student: StudentCreate):
-    with get_db_connection() as connection:
-        return connection.execute(
-            """
-            INSERT INTO students (name, age, email, course, marks)
-            VALUES (%(name)s, %(age)s, %(email)s, %(course)s, %(marks)s)
-            RETURNING id, name, age, email, course, marks
-            """,
-            new_student.model_dump(),
-        ).fetchone()
+    record = Student(**new_student.model_dump())
+    session = SessionLocal()
+    with session:
+        session.add(record)
+        session.commit()
+    return record
 
 
 @app.put("/students/{student_id}", response_model=student)
 def update_student(student_id: int, updated_student: studentUpdate):
-    updates = updated_student.model_dump(exclude_unset=True, exclude_none=True)
-    with get_db_connection() as connection:
-        if updates:
-            assignments = sql.SQL(", ").join(
-                sql.SQL("{} = {}").format(sql.Identifier(field), sql.Placeholder(field))
-                for field in updates
-            )
-            query = sql.SQL(
-                """
-                UPDATE students
-                SET {}
-                WHERE id = %(student_id)s
-                RETURNING id, name, age, email, course, marks
-                """
-            ).format(assignments)
-            record = connection.execute(
-                query, {**updates, "student_id": student_id}
-            ).fetchone()
-        else:
-            record = connection.execute(
-                """
-                SELECT id, name, age, email, course, marks
-                FROM students
-                WHERE id = %s
-                """,
-                (student_id,),
-            ).fetchone()
+    statement = (
+        update(Student)
+        .where(Student.id == student_id)
+        .values(**updated_student.model_dump())
+        .returning(Student)
+    )
+    session = SessionLocal()
+    with session:
+        record = session.scalars(statement).one_or_none()
+        session.commit()
 
     if record is None:
         raise HTTPException(
@@ -138,32 +102,24 @@ def delete_students(student_id: int | None = None, name: str | None = None):
             status_code=404, detail="please provide the correct student_id or name"
         )
 
-    with get_db_connection() as connection:
-        if student_id is not None:
-            deleted_student = connection.execute(
-                """
-                DELETE FROM students
-                WHERE id = %s
-                RETURNING id, name, age, email, course, marks
-                """,
-                (student_id,),
-            ).fetchone()
-        else:
-            deleted_student = connection.execute(
-                """
-                DELETE FROM students
-                WHERE id = (
-                    SELECT id
-                    FROM students
-                    WHERE lower(name) = lower(%s)
-                    ORDER BY id
-                    LIMIT 1
-                    FOR UPDATE
-                )
-                RETURNING id, name, age, email, course, marks
-                """,
-                (name,),
-            ).fetchone()
+    if student_id is not None:
+        criterion = Student.id == student_id
+    else:
+        matching_id = (
+            select(Student.id)
+            .where(func.lower(Student.name) == func.lower(name))
+            .order_by(Student.id)
+            .limit(1)
+            .with_for_update()
+            .scalar_subquery()
+        )
+        criterion = Student.id == matching_id
+
+    statement = delete(Student).where(criterion).returning(Student)
+    session = SessionLocal()
+    with session:
+        deleted_student = session.scalars(statement).one_or_none()
+        session.commit()
 
     if deleted_student is None:
         raise HTTPException(status_code=404, detail="student not found")

@@ -1,31 +1,37 @@
-from pydantic import BaseModel,EmailStr,Field
+from pydantic import BaseModel, ConfigDict, EmailStr, Field
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
-class MenuItem(BaseModel):
-    id:int
-    name:str
-    category: str 
-    price: float
-    description: str
-    available:bool
 
-class MenuResponse(BaseModel):
-    status: str = "Success"
-    count : int 
-    items : list[MenuItem]
+POSTGRES_INTEGER_MAX = 2**31 - 1
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+class Student(Base):
+    __tablename__ = "students"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str]
+    age: Mapped[int]
+    email: Mapped[str]
+    course: Mapped[str]
+    marks: Mapped[int]
 
 class StudentCreate(BaseModel):
-    name : str 
-    age : int = Field(gt = 0)
-    email : EmailStr
-    course : str
-    marks : int = Field(gt=0)
+    name: str
+    age: int = Field(gt=0, le=POSTGRES_INTEGER_MAX)
+    email: EmailStr
+    course: str
+    marks: int = Field(gt=0, le=POSTGRES_INTEGER_MAX)
+
 
 class student(StudentCreate):
+    model_config = ConfigDict(from_attributes=True)
+
     id: int
 
-class studentUpdate(BaseModel):
-    name :  str | None = None 
-    age :   int | None  = Field(default=None, gt = 0)
-    email:  EmailStr | None = None
-    course: str | None = None
-    marks : int | None = Field(default=None, gt=0)
+
+class studentUpdate(StudentCreate):
+    pass

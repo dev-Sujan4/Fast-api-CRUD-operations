@@ -4,12 +4,10 @@ const pageSize = 5;
 const avatarColors = ['violet', 'teal', 'peach', 'blue', 'rose'];
 
 const sortingOptions = [
-  { value: 'name', label: 'Name A–Z', compare: (a, b) => a.name.localeCompare(b.name) },
-  { value: 'newest', label: 'Newest first', compare: (a, b) => b.id - a.id },
-  { value: 'highest', label: 'Highest marks', compare: (a, b) => b.marks - a.marks },
-  { value: 'lowest', label: 'Lowest marks', compare: (a, b) => a.marks - b.marks },
-  { value: 'youngest', label: 'Youngest first', compare: (a, b) => a.age - b.age },
-  { value: 'oldest', label: 'Oldest first', compare: (a, b) => b.age - a.age },
+  { value: 'age:asc', label: 'Youngest first' },
+  { value: 'age:desc', label: 'Oldest first' },
+  { value: 'marks:desc', label: 'Highest marks' },
+  { value: 'marks:asc', label: 'Lowest marks' },
 ];
 
 function StudentRow({ student, openDialog }) {
@@ -44,13 +42,12 @@ function StudentRow({ student, openDialog }) {
 export default function StudentDirectory({ students, courses, loading, loadError, filters, setFilters, openDialog }) {
   const { search, course, sort, page } = filters;
   const term = search.trim().toLowerCase();
-  const compare = sortingOptions.find((option) => option.value === sort).compare;
   const filtered = students.filter((student) => {
     const matchesCourse = !course || student.course.toLowerCase() === course;
     const matchesSearch = [student.name.toLowerCase(), student.email.toLowerCase(), `#${student.id}`]
       .some((value) => value.includes(term));
     return matchesCourse && matchesSearch;
-  }).sort((a, b) => compare(a, b) || a.id - b.id);
+  });
 
   const pages = Math.max(1, Math.ceil(filtered.length / pageSize));
   const currentPage = Math.min(page, pages);
@@ -91,7 +88,7 @@ export default function StudentDirectory({ students, courses, loading, loadError
         </div>
       </div>
 
-      {loading && students.length === 0 ? (
+      {loading ? (
         <div className="empty-state" role="status">Loading students…</div>
       ) : visibleStudents.length === 0 ? (
         <div className="empty-state">

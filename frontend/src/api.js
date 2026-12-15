@@ -32,9 +32,10 @@ async function request(path, { method = 'GET', body, signal } = {}) {
 }
 
 export const studentApi = {
-  async list(signal) {
-    const records = await request('/filter', { signal });
-    return Object.values(records);
+  list(sort, signal) {
+    const [sortBy, order] = sort.split(':');
+    const params = new URLSearchParams({ sort_by: sortBy, order });
+    return request(`/student/sort?${params}`, { signal });
   },
   create(values) {
     return request('/students', { method: 'POST', body: values });
